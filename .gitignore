@@ -1,0 +1,12 @@
+# local working copies / build outputs
+upstream/
+tools/
+logs/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/bin/node
+src-tauri/bin/node.exe
+sidecar/node_modules/
+node_modules/
+*.log
+.DS_Store

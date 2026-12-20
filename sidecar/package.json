@@ -1,0 +1,11 @@
+{
+  "name": "tabby-tauri-sidecar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Node sidecar for Tabby Tauri: PTY, config, shells, system integration",
+  "main": "src/main.js",
+  "dependencies": {
+    "node-pty": "^1.2.0-beta.8",
+    "ws": "^8.18.0"
+  }
+}

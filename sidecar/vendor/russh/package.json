@@ -1,0 +1,28 @@
+{
+  "name": "russh",
+  "version": "0.1.38+0.63.3",
+  "main": "lib/index.js",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@napi-rs/cli": "^2.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.11",
+    "rxjs": "^7",
+    "typescript": "^5.5.2"
+  },
+  "napi": {
+    "name": "russh"
+  },
+  "scripts": {
+    "artifacts": "napi artifacts",
+    "build": "napi build --platform --release",
+    "build:debug": "napi build --dts lib/native.d.ts --platform",
+    "local": "npm run build && tsc",
+    "local:debug": "npm run build:debug && tsc",
+    "prepublishOnly": "tsc"
+  },
+  "peerDependencies": {
+    "rxjs": "^7"
+  }
+}
