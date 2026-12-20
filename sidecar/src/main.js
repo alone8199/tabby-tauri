@@ -17,6 +17,7 @@ const os = require('os')
 const path = require('path')
 const cp = require('child_process')
 const crypto = require('crypto')
+const net = require('net')
 const { WebSocketServer } = require('ws')
 
 const APP_VERSION = '1.0.238'
@@ -441,7 +442,80 @@ async function nativeDialog (mode, opts) {
     return mode === 'save' ? { canceled: true } : { canceled: true, filePaths: [] }
 }
 
+
+/* ---------------- TCP sockets / listeners relay (net shim) ---------------- */
+let netSeq = 0
+const netServers = new Map()
+const netSockets = new Map()
+
+function attachRelaySocket (sock, id) {
+    netSockets.set(id, sock)
+    sock.on('data', buf => broadcast({ event: 'net.data', socketId: id, data: buf.toString('base64') }))
+    sock.on('end', () => broadcast({ event: 'net.end', socketId: id }))
+    sock.on('close', () => { netSockets.delete(id); broadcast({ event: 'net.close', socketId: id }) })
+    sock.on('error', err => broadcast({ event: 'net.error', socketId: id, message: String(err && err.message || err) }))
+    sock.on('connect', () => broadcast({ event: 'net.connected', socketId: id }))
+    return sock
+}
+
+const netRpcHandlers = {
+    'net.listen': async ({ host, port }) => {
+        const server = net.createServer()
+        const serverId = 'srv' + (++netSeq)
+        netServers.set(serverId, server)
+        server.on('connection', sock => {
+            const socketId = 'sock' + (++netSeq)
+            attachRelaySocket(sock, socketId)
+            broadcast({
+                event: 'net.connection',
+                serverId,
+                socketId,
+                remoteAddress: sock.remoteAddress || null,
+                remotePort: sock.remotePort || null,
+            })
+        })
+        server.on('error', err => broadcast({ event: 'net.serverError', serverId, message: String(err && err.message || err) }))
+        return await new Promise((resolve, reject) => {
+            server.once('error', reject)
+            server.listen(port, host || '127.0.0.1', () => {
+                server.removeListener('error', reject)
+                const a = server.address() || {}
+                resolve({ serverId, address: a.address, port: a.port })
+            })
+        })
+    },
+    'net.serverClose': async ({ serverId }) => {
+        const s = netServers.get(serverId)
+        if (s) { netServers.delete(serverId); try { s.close() } catch (_) {} }
+        return true
+    },
+    'net.connect': async ({ host, port }) => {
+        const socketId = 'sock' + (++netSeq)
+        const sock = attachRelaySocket(new net.Socket(), socketId)
+        sock.connect(port, host || '127.0.0.1')
+        return { socketId }
+    },
+    'net.write': async ({ socketId, data }) => {
+        const s = netSockets.get(socketId)
+        if (!s || s.destroyed) { return false }
+        return s.write(Buffer.from(data || '', 'base64'))
+    },
+    'net.end': async ({ socketId }) => {
+        const s = netSockets.get(socketId)
+        if (s && !s.destroyed) { s.end() }
+        return true
+    },
+    'net.destroy': async ({ socketId }) => {
+        const s = netSockets.get(socketId)
+        if (s) { s.destroy() }
+        return true
+    },
+    'net.pause': async ({ socketId }) => { const s = netSockets.get(socketId); if (s) { s.pause() } return true },
+    'net.resume': async ({ socketId }) => { const s = netSockets.get(socketId); if (s) { s.resume() } return true },
+}
+
 const handlers = {
+    ...netRpcHandlers,
     'system.info': async () => ({
         platform: process.platform,
         arch: process.arch,
