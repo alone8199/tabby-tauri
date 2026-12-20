@@ -25,6 +25,20 @@ fn front_log(msg: String) {
     eprintln!("[front] {}", msg);
 }
 
+static NEW_WINDOW_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+#[tauri::command]
+fn open_new_window(app: tauri::AppHandle) -> Result<(), String> {
+    let n = NEW_WINDOW_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let label = format!("win-{}", n);
+    let builder = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App("index.html".into()))
+        .title("Tabby")
+        .inner_size(800.0, 600.0)
+        .min_inner_size(400.0, 300.0)
+        .decorations(false);
+    builder.build().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn backend_info(state: State<'_, BackendState>) -> Option<BackendInfo> {
     state.info.lock().unwrap().clone()
@@ -160,6 +174,13 @@ fn spawn_sidecar(app: &tauri::App) {
         let cleaned = exe_str.strip_prefix(r"\\?\").unwrap_or(&exe_str).to_string();
         cmd.env("TABBY_APP_EXECUTABLE", cleaned);
     }
+    let argv: Vec<String> = std::env::args().collect();
+    if let Ok(json) = serde_json::to_string(&argv) {
+        cmd.env("TABBY_APP_ARGS_JSON", json);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        cmd.env("TABBY_APP_CWD", cwd.to_string_lossy().to_string());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -200,7 +221,16 @@ fn spawn_sidecar(app: &tauri::App) {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(BackendState::default())
-        .invoke_handler(tauri::generate_handler![backend_info, screen_info, front_log])
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            use tauri::Emitter;
+            for (_label, win) in app.webview_windows() {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            let _ = app.emit("tabby-cli", serde_json::json!({ "argv": argv, "cwd": cwd }));
+        }))
+        .invoke_handler(tauri::generate_handler![backend_info, screen_info, front_log, open_new_window])
         .setup(|app| {
             spawn_sidecar(app);
             Ok(())

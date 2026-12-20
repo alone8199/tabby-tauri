@@ -5,7 +5,7 @@
  * Renderer -> host calls are mapped onto Tauri window APIs and sidecar RPCs.
  */
 
-import { rpc, tauriWindow, syncRpc } from '../bridge'
+import { rpc, tauriInvoke, tauriWindow, syncRpc } from '../bridge'
 
 type Handler = (event: any, ...args: any[]) => void
 
@@ -92,8 +92,10 @@ export function initWindowEventBridge (): void {
 function dispatchSend (channel: string, args: any[]): void {
     const win = tauriWindow()
     switch (channel) {
-        case 'app:ready':
         case 'app:new-window':
+            tauriInvoke('open_new_window').catch(e => console.warn('open_new_window failed', e))
+            return
+        case 'app:ready':
         case 'window-set-traffic-light-position':
         case 'window-set-opacity':
         case 'window-set-progress-bar':

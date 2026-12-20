@@ -32,7 +32,9 @@ import TabbySSHModule from 'tabby-ssh'
 import TabbyPluginManagerModule from 'tabby-plugin-manager'
 import TabbyAutoSudoPasswordModule from 'tabby-auto-sudo-password'
 
-import { connectBridge, rpc } from './bridge'
+import { parseCliArgs } from './cliCompat'
+import { parseTabbyURL, isTabbyURL } from '../../app/lib/urlHandler'
+import { connectBridge, rpc, tauriWindow } from './bridge'
 import { applySystemInfo } from './shims/system'
 import { initWindowEventBridge, ipcEmitFromHost } from './shims/ipc'
 import { initElectronShim } from './shims/electron'
@@ -57,6 +59,32 @@ async function boot (): Promise<void> {
 
     initWindowEventBridge()
     initElectronShim()
+
+    // Second-instance launches (e.g. Explorer "Open Tabby here" while Tabby is
+    // already running) are forwarded here by tauri-plugin-single-instance.
+    try {
+        const ev = (window as any).__TAURI__ && (window as any).__TAURI__.event
+        if (ev && typeof ev.listen === 'function') {
+            ev.listen('tabby-cli', (event: any) => {
+                try {
+                    const payload = event && event.payload || {}
+                    const argv: string[] = Array.isArray(payload.argv) ? payload.argv : []
+                    const cwd: string = payload.cwd || info.cwd || '/'
+                    if (!argv.length) { return }
+                    const urlArg = argv.find(arg => isTabbyURL(arg))
+                    if (urlArg) {
+                        ipcEmitFromHost('cli', parseTabbyURL(urlArg, cwd), cwd, true)
+                    } else {
+                        ipcEmitFromHost('cli', parseCliArgs(argv, cwd), cwd, true)
+                    }
+                } catch (e) {
+                    console.error('[tabby-tauri] forwarded CLI handling failed', e)
+                }
+            }).catch((e: any) => console.warn('[tabby-tauri] could not listen for tabby-cli', e))
+        }
+    } catch (e) {
+        console.warn('[tabby-tauri] event listener setup failed', e)
+    }
 
     let configStore: any = {}
     try {
@@ -118,6 +146,26 @@ async function boot (): Promise<void> {
         ipcEmitFromHost('host:window-focused')
     }, 0)
     log('bootstrapped')
+
+    // Deliver CLI arguments (same contract as Electron's window.passCliArguments):
+    // `tabby open <dir>`, `tabby run <cmd>`, `tabby <path>`, `tabby://...`.
+    const winLabel = (tauriWindow() && tauriWindow().label) || 'main'
+    if (winLabel === 'main') {
+        setTimeout(() => {
+            try {
+                const cliArgv: string[] = Array.isArray(info.argv) && info.argv.length ? info.argv : [proc.execPath || 'tabby']
+                const cliCwd: string = info.appCwd || info.cwd || '/'
+                const urlArg = cliArgv.find(arg => isTabbyURL(arg))
+                if (urlArg) {
+                    ipcEmitFromHost('cli', parseTabbyURL(urlArg, cliCwd), cliCwd, false)
+                } else {
+                    ipcEmitFromHost('cli', parseCliArgs(cliArgv, cliCwd), cliCwd, false)
+                }
+            } catch (e) {
+                console.error('[tabby-tauri] CLI handling failed', e && e.stack || e)
+            }
+        }, 100)
+    }
 
     // Open profiles passed via TABBY_OPEN (comma separated quick-connect strings,
     // e.g. "user@host:2222" or "ssh:user@host") on startup.
