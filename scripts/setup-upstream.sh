@@ -30,6 +30,13 @@ for pkg in web app tabby-electron tabby-core tabby-terminal tabby-settings tabby
     (cd "$pkg" && yarn install $YARN_FLAGS)
 done
 
+# ngx-translate-messageformat-compiler (used by tabby-core) needs @ngx-translate/core
+# as a peer dependency; it is not part of tabby-core's yarn.lock, so fetch it explicitly.
+NM="$UPSTREAM_DIR/tabby-core/node_modules/@ngx-translate"
+mkdir -p "$NM/core"
+curl -fsSL https://registry.npmjs.org/@ngx-translate/core/-/core-14.0.0.tgz \
+    | tar -xz -C "$NM/core" --strip-components=1
+
 # Cross-package symlinks (normally created by Tabby's dev bootstrap scripts)
 mkdir -p node_modules
 for d in tabby-*; do
