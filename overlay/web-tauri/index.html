@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html class="tabby">
+<head>
+<meta charset="UTF-8">
+<title>Tabby</title>
+<style>body { transition: 0.5s background; }</style>
+</head>
+<body>
+<style id="custom-css"></style>
+<root></root>
+<app-root>
+  <div class="preload-logo">
+    <div>
+      <div class="tabby-logo"></div>
+      <h1 class="tabby-title">Tabby<sup>α</sup></h1>
+      <div class="progress"><div class="bar" style="width: 0%"></div></div>
+    </div>
+  </div>
+</app-root>
+<script>
+(function(){
+  var w = window;
+  w.global = w;
+  var ua = navigator.userAgent || '';
+  var plat = /Windows/i.test(ua) ? 'win32' : (/Mac OS X|Macintosh/i.test(ua) ? 'darwin' : 'linux');
+  w.__TAURI_UA_PLATFORM = plat;
+  if (!w.process) {
+    var proc = {
+      platform: plat, arch: /arm64|aarch64/i.test(ua) ? 'arm64' : 'x64', env: {}, argv: [], execPath: '',
+      versions: { node: '22.0.0', electron: '0.0.0', chrome: '120.0.0' }, browser: true, title: 'browser',
+      nextTick: function (fn) { var a = Array.prototype.slice.call(arguments, 1); Promise.resolve().then(function () { fn.apply(null, a) }) },
+      hrtime: function (prev) { var t = performance.now() * 1e6; var s = Math.floor(t / 1e9); var ns = Math.floor(t % 1e9); return [s, ns] },
+      cwd: function () { return '/' },
+      on: function () { return proc }, once: function () { return proc }, off: function () { return proc }, emit: function () { return false }, removeListener: function () { return proc },
+      addListener: function () { return proc }, prependListener: function () { return proc }, setMaxListeners: function () { return proc },
+      listeners: function () { return [] }, binding: function (n) { throw new Error('process.binding ' + n + ' is not supported') }
+    };
+    w.process = proc;
+  }
+})();
+</script>
+<script>
+(function(){
+  function send(m){
+    try{
+      var w=window; var inv=(w.__TAURI_INTERNALS__&&w.__TAURI_INTERNALS__.invoke)||(w.__TAURI__&&w.__TAURI__.core&&w.__TAURI__.core.invoke);
+      if(inv){ inv('front_log',{msg:String(m)}) } else { (w.__earlyLogs=w.__earlyLogs||[]).push(String(m)) }
+    }catch(e){}
+  }
+  window.addEventListener('error',function(ev){
+    var msg='EARLY_ERROR: '+ev.message+' @ '+(ev.filename||'')+':'+ev.lineno+':'+ev.colno+' '+(ev.error&&ev.error.stack||'');
+    send(msg);
+    var h=document.querySelector('.tabby-title'); if(h){h.innerHTML='ERR <small style="font-size:10px;color:#f88">'+String(ev.message).slice(0,120).replace(/</g,'&lt;')+'</small>'}
+  });
+  window.addEventListener('unhandledrejection',function(ev){ send('EARLY_REJECTION: '+(ev.reason&&(ev.reason.stack||ev.reason.message)||ev.reason)) });
+  window.__earlySend=send;
+  document.addEventListener('DOMContentLoaded',function(){ setTimeout(function(){ send('DOM ready; logs='+JSON.stringify((window.__earlyLogs||[]).slice(0,20))); },3000) });
+})();
+</script>
+<script src="./bundle.js"></script>
+</body>
+</html>

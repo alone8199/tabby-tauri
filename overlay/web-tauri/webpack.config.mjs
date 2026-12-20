@@ -220,5 +220,19 @@ export default () => ({
             directTemplateLoading: false,
             jitMode: true,
         }),
+        {
+            // Emit the Tauri entry page (preload polyfills + bundle.js) into dist/
+            apply (compiler) {
+                compiler.hooks.thisCompilation.tap('TabbyIndexHtml', compilation => {
+                    compilation.hooks.processAssets.tap(
+                        { name: 'TabbyIndexHtml', stage: wp.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL },
+                        () => {
+                            compilation.fileDependencies.add(here('index.html'))
+                            compilation.emitAsset('index.html', new wp.sources.RawSource(fs.readFileSync(here('index.html'))))
+                        },
+                    )
+                })
+            },
+        },
     ],
 })
