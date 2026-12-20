@@ -22,7 +22,7 @@ and replaces only the Electron shell with:
 ## Repository layout
 
 ```
-overlay/           files applied on top of upstream Tabby v1.0.238
+overlay/           files applied on top of upstream Tabby (pinned commit 4f0654da)
 scripts/           bootstrap / build helpers
 sidecar/           Node sidecar (src, package.json, vendor/russh)
 src-tauri/         Tauri (Rust) application
@@ -35,7 +35,7 @@ Requirements: Node.js 22, Yarn 1, Rust (stable), plus Tauri's system prerequisit
 (`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf` on Linux).
 
 ```bash
-# 1. fetch upstream Tabby v1.0.238 and apply the overlay
+# 1. fetch upstream Tabby (pinned commit) and apply the overlay
 bash scripts/setup-upstream.sh
 
 # 2. sidecar dependencies (node-pty ships prebuilds for linux/mac/win)

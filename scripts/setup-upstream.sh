@@ -4,10 +4,17 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UPSTREAM_DIR="$ROOT/upstream"
-TABBY_TAG="${TABBY_TAG:-v1.0.238}"
+TABBY_REPO="${TABBY_REPO:-https://github.com/Eugeny/tabby.git}"
+# Pinned upstream Tabby (master) commit that this overlay was developed against.
+TABBY_COMMIT="${TABBY_COMMIT:-4f0654da4b95ed5b68a34abd09e15d268535c82d}"
 
 if [ ! -d "$UPSTREAM_DIR/.git" ]; then
-    git clone --depth 1 --branch "$TABBY_TAG" https://github.com/Eugeny/tabby.git "$UPSTREAM_DIR"
+    git clone -q --depth 1 "$TABBY_REPO" "$UPSTREAM_DIR"
+fi
+if [ "$(git -C "$UPSTREAM_DIR" rev-parse HEAD 2>/dev/null || true)" != "$TABBY_COMMIT" ]; then
+    if git -C "$UPSTREAM_DIR" fetch -q --depth 1 origin "$TABBY_COMMIT" 2>/dev/null; then
+        git -C "$UPSTREAM_DIR" checkout -q FETCH_HEAD
+    fi
 fi
 
 # Overlay: Tauri platform plugin + Tauri frontend entry + small core patch
