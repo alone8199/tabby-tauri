@@ -22,10 +22,11 @@ export class ElectronUpdaterService extends UpdaterService {
         super()
         this.logger = log.create('updater')
 
-        if (process.platform === 'linux' || process.env.PORTABLE_EXECUTABLE_FILE) {
-            this.electronUpdaterAvailable = false
-            return
-        }
+        // Tauri build: there is no Electron autoUpdater host process, so always
+        // use the HTTP fallback (works on every platform without hanging).
+        this.electronUpdaterAvailable = false
+        this.downloaded = Promise.resolve(false)
+        return
 
         this.electron.ipcRenderer.on('updater:update-available', () => {
             this.logger.info('Update available')

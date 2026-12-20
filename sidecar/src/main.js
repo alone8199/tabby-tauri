@@ -377,6 +377,105 @@ async function listFonts () {
 }
 
 /* ------------------------------------------------------------------ */
+/* Windows registry helpers (used by windows-native-registry shim)    */
+/* ------------------------------------------------------------------ */
+
+const WNREG_HIVES = {
+    HKCR: 'HKEY_CLASSES_ROOT', CR: 'HKEY_CLASSES_ROOT', HKEY_CLASSES_ROOT: 'HKEY_CLASSES_ROOT',
+    HKCU: 'HKEY_CURRENT_USER', CU: 'HKEY_CURRENT_USER', HKEY_CURRENT_USER: 'HKEY_CURRENT_USER',
+    HKLM: 'HKEY_LOCAL_MACHINE', LM: 'HKEY_LOCAL_MACHINE', HKEY_LOCAL_MACHINE: 'HKEY_LOCAL_MACHINE',
+    HKU: 'HKEY_USERS', U: 'HKEY_USERS', HKEY_USERS: 'HKEY_USERS',
+    HKCC: 'HKEY_CURRENT_CONFIG', CC: 'HKEY_CURRENT_CONFIG', HKEY_CURRENT_CONFIG: 'HKEY_CURRENT_CONFIG',
+}
+function winregFullPath (hive, subpath) {
+    const h = WNREG_HIVES[String(hive || '').toUpperCase()] || String(hive || 'HKCU')
+    return subpath ? `${h}\\${String(subpath).replace(/^\\+/, '')}` : h
+}
+function winregExec (args) {
+    return cp.execFileSync('reg.exe', args, { encoding: 'utf8', windowsHide: true, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] })
+}
+function winregQueryKey (hive, keyPath) {
+    if (process.platform !== 'win32') { return null }
+    try {
+        const out = winregExec(['query', winregFullPath(hive, keyPath)])
+        const obj = {}
+        for (const line of out.split(/\r?\n/)) {
+            const m = line.match(/^\s+(.+?)\s{4}(REG_[A-Z0-9_]+)\s{4}([\s\S]*)$/)
+            if (!m) { continue }
+            let name = m[1]
+            if (name === '(Default)' || name === '(默认)') { name = '' }
+            const type = m[2]
+            let value = m[3]
+            if (type === 'REG_DWORD') {
+                const n = parseInt(value, 16)
+                value = isNaN(n) ? 0 : n
+            } else if (type === 'REG_BINARY') {
+                value = Buffer.from(value.replace(/\s+/g, ''), 'hex')
+            } else if (type === 'REG_MULTI_SZ') {
+                value = value.split('\\0').filter(Boolean)
+            }
+            obj[name] = { type, value }
+        }
+        return obj
+    } catch (_) {
+        return null
+    }
+}
+function winregListSubkeys (hive, keyPath) {
+    if (process.platform !== 'win32') { return [] }
+    try {
+        const full = winregFullPath(hive, keyPath)
+        const depth = full.split('\\').length
+        const out = winregExec(['query', full])
+        const names = []
+        for (const line of out.split(/\r?\n/)) {
+            const t = line.trim()
+            if (!/^HKEY_/i.test(t)) { continue }
+            const parts = t.split('\\')
+            if (parts.length === depth + 1) { names.push(parts[parts.length - 1]) }
+        }
+        return names
+    } catch (_) {
+        return []
+    }
+}
+function winregCreateKey (hive, keyPath) {
+    if (process.platform !== 'win32') { return false }
+    try {
+        winregExec(['add', winregFullPath(hive, keyPath), '/f'])
+        return true
+    } catch (_) { return false }
+}
+function winregSetValue (hive, keyPath, name, type, value) {
+    if (process.platform !== 'win32') { return false }
+    try {
+        const regType = typeof type === 'string' && type.startsWith('REG_') ? type : 'REG_SZ'
+        const args = ['add', winregFullPath(hive, keyPath)]
+        if (name) { args.push('/v', String(name)) } else { args.push('/ve') }
+        args.push('/t', regType, '/d', value === undefined || value === null ? '' : String(value), '/f')
+        winregExec(args)
+        return true
+    } catch (_) { return false }
+}
+function winregDeleteKey (hive, keyPath) {
+    if (process.platform !== 'win32') { return false }
+    try {
+        winregExec(['delete', winregFullPath(hive, keyPath), '/f'])
+        return true
+    } catch (_) { return false }
+}
+function winregDeleteValue (hive, keyPath, name) {
+    if (process.platform !== 'win32') { return false }
+    try {
+        const args = ['delete', winregFullPath(hive, keyPath)]
+        if (name) { args.push('/v', String(name)) } else { args.push('/ve') }
+        args.push('/f')
+        winregExec(args)
+        return true
+    } catch (_) { return false }
+}
+
+/* ------------------------------------------------------------------ */
 /* RPC                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -396,14 +495,160 @@ function statToPlain (st) {
 function openWithSystem (target) {
     const plat = process.platform
     let cmd, args
-    if (plat === 'darwin') { cmd = 'open'; args = [target] } else if (plat === 'win32') { cmd = 'cmd'; args = ['/c', 'start', '', target] } else { cmd = 'xdg-open'; args = [target] }
+    if (plat === 'darwin') { cmd = 'open'; args = [target] } else if (plat === 'win32') { cmd = 'rundll32.exe'; args = ['url.dll,FileProtocolHandler', target] } else { cmd = 'xdg-open'; args = [target] }
     const child = cp.spawn(cmd, args, { detached: true, stdio: 'ignore' })
     child.on('error', e => log('openWithSystem failed', String(e)))
     child.unref()
 }
 
 
+
+function psq (v) {
+    return "'" + String(v === undefined || v === null ? '' : v).replace(/'/g, "''") + "'"
+}
+
+function psFilterString (filters) {
+    if (!Array.isArray(filters) || !filters.length) { return '' }
+    const parts = []
+    for (const f of filters) {
+        const exts = (f.extensions || []).map(e => e === '*' ? '*.*' : `*.${e}`).join(';')
+        parts.push(`${f.name || 'Files'} (${exts || '*.*'})|${exts || '*.*'}`)
+    }
+    parts.push('All files (*.*)|*.*')
+    return parts.join('|')
+}
+
+async function winNativeDialog (mode, opts) {
+    const props = opts.properties || []
+    const wantDir = props.includes('openDirectory')
+    const multi = props.includes('multiSelections')
+    const defaultPath = opts.defaultPath ? String(opts.defaultPath) : ''
+    const title = String(opts.title || (mode === 'message' ? (opts.message || 'Tabby') : (mode === 'save' ? 'Save' : 'Open')))
+    let script = "$ErrorActionPreference = 'Stop'\n"
+    script += 'Add-Type -AssemblyName System.Windows.Forms\n'
+    script += 'Add-Type -AssemblyName System.Drawing\n'
+    script += '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n'
+    script += 'function Esc([string]$s) { return $s.Replace(\'\\\',\'\\\\\').Replace(\'"\',\'\\"\') }\n'
+    if (mode === 'open') {
+        if (wantDir) {
+            script += '$d = New-Object System.Windows.Forms.FolderBrowserDialog\n'
+            script += `$d.Description = ${psq(title)}\n`
+            script += '$d.ShowNewFolderButton = $true\n'
+            if (defaultPath) { script += `$d.SelectedPath = ${psq(defaultPath)}\n` }
+            script += 'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output (\'{"canceled":false,"filePaths":["\' + (Esc $d.SelectedPath) + \'"]}\') } else { Write-Output \'{"canceled":true,"filePaths":[]}\' }\n'
+        } else {
+            script += '$d = New-Object System.Windows.Forms.OpenFileDialog\n'
+            script += `$d.Title = ${psq(title)}\n`
+            script += `$d.Multiselect = ${multi ? '$true' : '$false'}\n`
+            if (defaultPath) {
+                script += `if (Test-Path -LiteralPath ${psq(defaultPath)} -PathType Container) { $d.InitialDirectory = ${psq(defaultPath)} } else { $d.InitialDirectory = Split-Path -Parent ${psq(defaultPath)}; $d.FileName = Split-Path -Leaf ${psq(defaultPath)} }\n`
+            }
+            const filter = psFilterString(opts.filters)
+            if (filter) { script += `$d.Filter = ${psq(filter)}\n` }
+            script += 'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $files = @($d.FileNames); $items = @($files | ForEach-Object { \'"\' + (Esc $_) + \'"\' }); Write-Output (\'{"canceled":false,"filePaths":[\' + ($items -join \',\') + \']}\') } else { Write-Output \'{"canceled":true,"filePaths":[]}\' }\n'
+        }
+    } else if (mode === 'save') {
+        script += '$d = New-Object System.Windows.Forms.SaveFileDialog\n'
+        script += `$d.Title = ${psq(title)}\n`
+        if (defaultPath) {
+            script += `$d.InitialDirectory = Split-Path -Parent ${psq(defaultPath)}; $d.FileName = Split-Path -Leaf ${psq(defaultPath)}\n`
+        }
+        const filter = psFilterString(opts.filters)
+        if (filter) { script += `$d.Filter = ${psq(filter)}\n` }
+        script += 'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output (\'{"canceled":false,"filePath":"\' + (Esc $d.FileName) + \'"}\') } else { Write-Output \'{"canceled":true}\' }\n'
+    } else if (mode === 'message') {
+        const buttons = Array.isArray(opts.buttons) && opts.buttons.length ? opts.buttons.map(String) : ['OK']
+        const defaultId = typeof opts.defaultId === 'number' && opts.defaultId >= 0 && opts.defaultId < buttons.length ? opts.defaultId : 0
+        const cancelId = typeof opts.cancelId === 'number' && opts.cancelId >= 0 && opts.cancelId < buttons.length ? opts.cancelId : defaultId
+        const msgText = String(opts.message || '')
+        const detailText = String(opts.detail || '')
+        script += 'Add-Type -AssemblyName System.Drawing\n'
+        script += `$buttons = @(${buttons.map(psq).join(',')})\n`
+        script += '$form = New-Object System.Windows.Forms.Form\n'
+        script += `$form.Text = ${psq(title)}\n`
+        script += "$form.StartPosition = 'CenterScreen'\n$form.FormBorderStyle = 'FixedDialog'\n$form.MaximizeBox = $false\n$form.MinimizeBox = $false\n$form.TopMost = $true\n"
+        script += "$font = New-Object System.Drawing.Font('Segoe UI', 9)\n$form.Font = $font\n$bold = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)\n"
+        script += '$w = 480\n'
+        script += `$msgText = ${psq(msgText)}\n$detailText = ${psq(detailText)}\n`
+        script += '$msgH = [System.Windows.Forms.TextRenderer]::MeasureText($msgText, $bold, (New-Object System.Drawing.Size(($w - 32), 0)), [System.Windows.Forms.TextFormatFlags]::WordBreak).Height\n'
+        script += '$detH = 0\nif ($detailText.Length -gt 0) { $detH = [System.Windows.Forms.TextRenderer]::MeasureText($detailText, $font, (New-Object System.Drawing.Size(($w - 32), 0)), [System.Windows.Forms.TextFormatFlags]::WordBreak).Height }\n'
+        script += '$y = 16\n$lbl = New-Object System.Windows.Forms.Label\n$lbl.Text = $msgText\n$lbl.Font = $bold\n$lbl.AutoSize = $false\n$lbl.Location = New-Object System.Drawing.Point(16, $y)\n$lbl.Size = New-Object System.Drawing.Size(($w - 32), $msgH)\n$form.Controls.Add($lbl)\n$y += $msgH + 8\n'
+        script += 'if ($detailText.Length -gt 0) { $dl = New-Object System.Windows.Forms.Label; $dl.Text = $detailText; $dl.AutoSize = $false; $dl.Location = New-Object System.Drawing.Point(16, $y); $dl.Size = New-Object System.Drawing.Size(($w - 32), $detH); $form.Controls.Add($dl); $y += $detH + 8 }\n'
+        script += '$form.ClientSize = New-Object System.Drawing.Size($w, ($y + 56))\n'
+        script += `$script:clicked = $null\n$script:response = ${cancelId}\n$btnMap = @{}\n$bx = $w - 16\n`
+        script += 'for ($i = $buttons.Count - 1; $i -ge 0; $i--) { $b = New-Object System.Windows.Forms.Button; $b.Text = $buttons[$i]; $b.Size = New-Object System.Drawing.Size(96, 28); $bx -= 104; $b.Location = New-Object System.Drawing.Point($bx, ($y + 12)); $b.Tag = $i; $b.Add_Click({ param($s, $e) $script:response = [int]$s.Tag; $script:clicked = $true; $form.Close() }); $form.Controls.Add($b); $btnMap[$i] = $b }\n'
+        script += `$form.Add_Shown({ $form.AcceptButton = $btnMap[${defaultId}]; $form.CancelButton = $btnMap[${cancelId}] })\n`
+        script += '[void]$form.ShowDialog()\n'
+        script += 'if ($script:clicked -eq $null) { $script:response = ' + cancelId + ' }\n'
+        script += 'Write-Output (\'{"response":\' + [int]$script:response + \'}\')\n'
+    }
+    const r = await runCapture('powershell.exe', ['-NoProfile', '-STA', '-Command', script], { timeout: 300000 })
+    if (r.err) {
+        log('winNativeDialog failed', mode, r.err, r.stderr)
+        return mode === 'open' ? { canceled: true, filePaths: [] } : mode === 'save' ? { canceled: true } : { response: typeof opts.cancelId === 'number' ? opts.cancelId : 0 }
+    }
+    const lines = r.stdout.split(/\r?\n/).map(x => x.trim()).filter(Boolean)
+    try {
+        return JSON.parse(lines[lines.length - 1])
+    } catch (e) {
+        log('winNativeDialog bad output', mode, r.stdout, r.stderr)
+        return mode === 'open' ? { canceled: true, filePaths: [] } : mode === 'save' ? { canceled: true } : { response: typeof opts.cancelId === 'number' ? opts.cancelId : 0 }
+    }
+}
+
+function asQuote (v) {
+    return '"' + String(v === undefined || v === null ? '' : v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'
+}
+
+async function posixMessageDialog (opts) {
+    const buttons = Array.isArray(opts.buttons) && opts.buttons.length ? opts.buttons.map(String) : ['OK']
+    const defaultId = typeof opts.defaultId === 'number' && opts.defaultId >= 0 && opts.defaultId < buttons.length ? opts.defaultId : 0
+    const cancelId = typeof opts.cancelId === 'number' && opts.cancelId >= 0 && opts.cancelId < buttons.length ? opts.cancelId : (buttons.length > 1 ? 1 : 0)
+    const title = String(opts.title || 'Tabby')
+    const text = String(opts.message || '') + (opts.detail ? '\n\n' + String(opts.detail) : '')
+    if (process.platform === 'darwin') {
+        const cancelLabel = buttons[cancelId] || buttons[buttons.length - 1]
+        const script = `display dialog ${asQuote(text)} buttons {${buttons.map(asQuote).join(', ')}} default button ${asQuote(buttons[defaultId])} cancel button ${asQuote(cancelLabel)} with title ${asQuote(title)}`
+        const r = await runCapture('osascript', ['-e', script])
+        if (r.err) { return { response: cancelId } }
+        const m = r.stdout.match(/button returned:(.*)/)
+        if (m) {
+            const idx = buttons.indexOf(m[1].trim())
+            if (idx >= 0) { return { response: idx } }
+        }
+        return { response: cancelId }
+    }
+    // Linux: prefer zenity, fall back to kdialog.
+    try { cp.execFileSync('which', ['zenity'], { stdio: 'ignore' }) } catch (_) {
+        try { cp.execFileSync('which', ['kdialog'], { stdio: 'ignore' }) } catch (_) { return { response: cancelId } }
+        const args = ['--title', title]
+        if (buttons.length >= 3) { args.push('--yesnocancel', text) } else if (buttons.length === 2) { args.push('--yesno', text, '--yes-label', buttons[defaultId], '--no-label', buttons[cancelId]) } else { args.push('--msgbox', text) }
+        const r = await runCapture('kdialog', args, { timeout: 300000 })
+        if (buttons.length === 3) {
+            if (r.err === null) { return { response: defaultId === 0 ? 0 : 0 } }
+            return { response: cancelId }
+        }
+        return { response: r.err === null ? defaultId : cancelId }
+    }
+    const kind = opts.type === 'question' ? '--question' : opts.type === 'warning' ? '--warning' : opts.type === 'error' ? '--error' : '--info'
+    const args = [kind, '--title', title, '--text', text, '--no-wrap']
+    if (buttons.length >= 2) {
+        args.push('--ok-label', buttons[defaultId], '--cancel-label', buttons[cancelId])
+    } else {
+        args.push('--ok-label', buttons[0])
+    }
+    const r = await runCapture('zenity', args, { timeout: 300000 })
+    if (r.err === null) { return { response: defaultId } }
+    return { response: cancelId }
+}
+
 async function nativeDialog (mode, opts) {
+    if (process.platform === 'win32') {
+        return await winNativeDialog(mode, opts)
+    }
+    if (mode === 'message') {
+        return await posixMessageDialog(opts)
+    }
     const props = opts.properties || []
     const wantDir = props.includes('openDirectory')
     const title = String(opts.title || opts.message || (mode === 'save' ? 'Save' : 'Open')).replace(/"/g, '\\"')
@@ -525,11 +770,11 @@ const handlers = {
         tmpdir: os.tmpdir(),
         username: (() => { try { return os.userInfo().username } catch (_) { return process.env.USER || process.env.USERNAME || '' } })(),
         hostname: os.hostname(),
-        env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TABBY_SIDECAR') && k !== 'ELECTRON_RUN_AS_NODE')),
+        env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TABBY_SIDECAR') && k !== 'TABBY_APP_EXECUTABLE' && k !== 'ELECTRON_RUN_AS_NODE')),
         cwd: process.cwd(),
         configDir: CONFIG_DIR,
         configPath: CONFIG_PATH,
-        executable: process.execPath,
+        executable: process.env.TABBY_APP_EXECUTABLE || process.execPath,
         appVersion: APP_VERSION,
         pid: process.pid,
     }),
@@ -658,11 +903,25 @@ const handlers = {
 
     'app.relaunch': async () => {
         setTimeout(() => {
-            try { cp.spawn(process.execPath, process.argv.slice(1), { detached: true, stdio: 'ignore' }).unref() } catch (e) { log('relaunch failed', String(e)) }
+            try {
+                const appExe = process.env.TABBY_APP_EXECUTABLE
+                if (appExe) {
+                    cp.spawn(appExe, [], { detached: true, stdio: 'ignore' }).unref()
+                } else {
+                    cp.spawn(process.execPath, process.argv.slice(1), { detached: true, stdio: 'ignore' }).unref()
+                }
+            } catch (e) { log('relaunch failed', String(e)) }
             process.exit(0)
         }, 200)
         return true
     },
+
+    'winreg.getKey': async ({ hive, path: keyPath }) => winregQueryKey(hive, keyPath),
+    'winreg.listSubkeys': async ({ hive, path: keyPath }) => winregListSubkeys(hive, keyPath),
+    'winreg.createKey': async ({ hive, path: keyPath }) => winregCreateKey(hive, keyPath),
+    'winreg.setValue': async ({ hive, path: keyPath, name, type, value }) => winregSetValue(hive, keyPath, name, type, value),
+    'winreg.deleteKey': async ({ hive, path: keyPath }) => winregDeleteKey(hive, keyPath),
+    'winreg.deleteValue': async ({ hive, path: keyPath, name }) => winregDeleteValue(hive, keyPath, name),
 
     'promiseIpc.get-default-mac-shell': async () => {
         try {
@@ -767,8 +1026,10 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify({ ok: true, version: APP_VERSION }))
         return
     }
-    if (req.method === 'POST' && req.url === '/rpc-sync') {
-        if (req.headers['x-tabby-token'] !== TOKEN) {
+    if (req.method === 'POST' && (req.url === '/rpc-sync' || req.url.startsWith('/rpc-sync?'))) {
+        let queryToken = ''
+        try { queryToken = new URL(req.url, 'http://127.0.0.1').searchParams.get('token') || '' } catch (_) {}
+        if (req.headers['x-tabby-token'] !== TOKEN && queryToken !== TOKEN) {
             res.writeHead(403); res.end('forbidden'); return
         }
         let body = ''

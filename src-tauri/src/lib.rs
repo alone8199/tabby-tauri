@@ -155,6 +155,11 @@ fn spawn_sidecar(app: &tauri::App) {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    if let Ok(exe) = std::env::current_exe() {
+        let exe_str = exe.to_string_lossy().to_string();
+        let cleaned = exe_str.strip_prefix(r"\\?\").unwrap_or(&exe_str).to_string();
+        cmd.env("TABBY_APP_EXECUTABLE", cleaned);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

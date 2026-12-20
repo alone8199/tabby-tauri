@@ -1,6 +1,5 @@
 import { Injectable } from '@angular/core'
 import * as path from 'path'
-import { WIN_BUILD_CONPTY_SUPPORTED, isWindowsBuild } from 'tabby-core'
 import { SessionOptions, UACService } from 'tabby-local'
 import { ElectronService } from './electron.service'
 
@@ -11,7 +10,8 @@ export class ElectronUACService extends UACService {
         private electron: ElectronService,
     ) {
         super()
-        this.isAvailable = isWindowsBuild(WIN_BUILD_CONPTY_SUPPORTED)
+        // Tauri build does not ship Electron's extras/UAC.exe helper.
+        this.isAvailable = false
     }
 
     patchSessionOptionsForUAC (sessionOptions: SessionOptions): SessionOptions {

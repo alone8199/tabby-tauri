@@ -75,7 +75,7 @@ const alias = {
     'fontmanager-redux$': here('src', 'shims', 'fontmanager-redux.ts'),
     'native-process-working-directory$': here('src', 'shims', 'misc-stubs.ts'),
     'macos-native-processlist$': here('src', 'shims', 'misc-stubs.ts'),
-    'windows-native-registry$': here('src', 'shims', 'misc-stubs.ts'),
+    'windows-native-registry$': here('src', 'shims', 'winreg.ts'),
     '@tabby-gang/windows-process-tree': here('src', 'shims', 'misc-stubs.ts'),
     '@luminati-io/socksv5$': here('src', 'shims', 'misc-stubs.ts'),
     'tmp-promise$': here('src', 'shims', 'misc-stubs.ts'),

@@ -153,9 +153,10 @@ export function rpc<T = any> (method: string, params?: any): Promise<T> {
 export function syncRpc<T = any> (method: string, params?: any): T {
     const info = getBackendSync()
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `http://127.0.0.1:${info.port}/rpc-sync`, false)
-    xhr.setRequestHeader('content-type', 'application/json')
-    xhr.setRequestHeader('x-tabby-token', info.token)
+    // NB: must be a CORS "simple request" (text/plain + token in query) so that
+    // synchronous XHR works in Chromium/WebView2 without an async preflight.
+    xhr.open('POST', `http://127.0.0.1:${info.port}/rpc-sync?token=${encodeURIComponent(info.token)}`, false)
+    xhr.setRequestHeader('content-type', 'text/plain')
     xhr.send(JSON.stringify({ method, params: params ?? {} }))
     if (xhr.status !== 200) {
         throw new Error(`syncRpc(${method}) failed with HTTP ${xhr.status}`)
