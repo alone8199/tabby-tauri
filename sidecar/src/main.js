@@ -729,8 +729,19 @@ server.on('upgrade', (req, socket, head) => {
 
 wss.on('connection', ws => {
     sockets.add(ws)
-    ws.on('close', () => sockets.delete(ws))
-    ws.on('error', () => sockets.delete(ws))
+    const dropSocket = () => {
+        sockets.delete(ws)
+        // If the host window (Tauri app) dies abruptly, its WebSocket closes.
+        // Exit shortly afterwards instead of lingering as an orphan process.
+        if (sockets.size === 0) {
+            const timer = setTimeout(() => {
+                if (sockets.size === 0) { process.exit(0) }
+            }, 1500)
+            if (timer.unref) { timer.unref() }
+        }
+    }
+    ws.on('close', dropSocket)
+    ws.on('error', dropSocket)
     ws.on('message', async raw => {
         let msg
         try { msg = JSON.parse(String(raw)) } catch (_) { return }

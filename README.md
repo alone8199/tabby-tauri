@@ -72,4 +72,4 @@ Pushing a `v*` tag triggers `.github/workflows/build.yml`, which builds on Linux
 
 ## License
 
-Tabby and this derivative work are licensed under **GPL-3.0** (see upstream `LICENSE`).
+Tabby and this derivative work are licensed under **MIT** (see upstream `LICENSE`).
