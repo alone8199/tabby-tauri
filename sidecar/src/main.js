@@ -392,7 +392,14 @@ function winregFullPath (hive, subpath) {
     return subpath ? `${h}\\${String(subpath).replace(/^\\+/, '')}` : h
 }
 function winregExec (args) {
-    return cp.execFileSync('reg.exe', args, { encoding: 'utf8', windowsHide: true, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] })
+    // reg.exe writes in the console OEM code page (e.g. GBK on Chinese Windows),
+    // not UTF-8: decode as UTF-8 first and fall back to GBK when that fails.
+    const buf = cp.execFileSync('reg.exe', args, { windowsHide: true, timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] })
+    let out = buf.toString('utf8')
+    if (out.includes('\uFFFD')) {
+        try { out = new TextDecoder('gbk').decode(buf) } catch (_) {}
+    }
+    return out.replace(/^\uFEFF/, '')
 }
 function winregQueryKey (hive, keyPath) {
     if (process.platform !== 'win32') { return null }
